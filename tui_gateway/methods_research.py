@@ -6,8 +6,9 @@ type checks + parameterized queries, and enforce primary-session auth.
 
 Security fixes (HIGH):
 - primary_session_id derived from ResearchRepository.project_view (authoritative), not client payload
-- db_path / _test_db_path injection gated to test mode (PYTEST_CURRENT_TEST / HERMES_TEST / pytest in sys.modules)
+- db_path / _test_db_path injection gated to test mode (PYTEST_CURRENT_TEST / HERMES_TEST / HERMES_RESEARCH_TEST)
 - session_id existence checked against server._sessions (with transport binding when available)
+- repo_root validated: absolute, exists, and is a git repo (or ignored in test mode)
 - profile scoping via @_profile_scoped so get_hermes_home() resolves to target profile
 - _build_tools ignores client primary_session_id/side_session_ids
 
@@ -16,7 +17,7 @@ method_ctx.py and server.py's split handler modules.
 """
 
 import os
-import sys
+import subprocess
 from pathlib import Path
 
 from .method_ctx import HandlerRegistry
@@ -31,17 +32,14 @@ def _is_test_mode() -> bool:
 
     Allows _test_db_path / db_path injection only in tests, not prod.
     Checks PYTEST_CURRENT_TEST (set by pytest per test), HERMES_TEST,
-    and whether pytest is imported.
+    and HERMES_RESEARCH_TEST. Does NOT check sys.modules to avoid
+    prod bypass when pytest is incidentally imported.
     """
-    if os.getenv("PYTEST_CURRENT_TEST"):
-        return True
-    if os.getenv("HERMES_TEST"):
-        return True
-    if os.getenv("HERMES_RESEARCH_TEST"):
-        return True
-    if "pytest" in sys.modules:
-        return True
-    return False
+    return bool(
+        os.getenv("PYTEST_CURRENT_TEST")
+        or os.getenv("HERMES_TEST")
+        or os.getenv("HERMES_RESEARCH_TEST")
+    )
 
 
 def _resolve_db_path(params: dict) -> Path:
@@ -68,7 +66,42 @@ def _resolve_db_path(params: dict) -> Path:
     # Constrained repo_root -> <repo_root>/.researchos/research.db
     repo_root = params.get("repo_root")
     if isinstance(repo_root, str) and repo_root.strip():
-        return Path(repo_root.strip()) / ".researchos" / "research.db"
+        raw = repo_root.strip()
+        if "\x00" in raw:
+            raise ValueError("invalid repo_root")
+        if not test_mode:
+            # Strict validation in prod: must be absolute, exist, and be a git repo
+            try:
+                # Require absolute path to block relative traversal (e.g. ../../etc)
+                if not Path(raw).is_absolute():
+                    raise ValueError("invalid repo_root")
+                p = Path(raw).resolve()
+                if not p.is_absolute():
+                    raise ValueError("invalid repo_root")
+                if not p.exists():
+                    raise ValueError("invalid repo_root")
+                if not (p / ".git").exists():
+                    # Fallback: accept if git rev-parse succeeds (covers worktrees / alternate .git)
+                    try:
+                        result = subprocess.run(
+                            ["git", "rev-parse", "--show-toplevel"],
+                            cwd=str(p),
+                            capture_output=True,
+                            text=True,
+                            timeout=5,
+                        )
+                        if result.returncode != 0:
+                            raise ValueError("invalid repo_root")
+                    except ValueError:
+                        raise
+                    except Exception:
+                        raise ValueError("invalid repo_root")
+                return p / ".researchos" / "research.db"
+            except ValueError:
+                raise
+            except Exception:
+                raise ValueError("invalid repo_root")
+        return Path(raw) / ".researchos" / "research.db"
     # Default: profile-scoped hermes home (after @_profile_scoped override)
     try:
         from hermes_constants import get_hermes_home
