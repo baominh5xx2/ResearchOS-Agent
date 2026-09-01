@@ -91,26 +91,33 @@ export async function getResearchProject(projectId: string): Promise<ResearchPro
     return await hermesApi<ResearchProjectView>({
       path: `/api/research/projects/${encodeURIComponent(projectId)}`,
     })
-  } catch (err) {
-    // Fallback stub for dev / test when backend not yet serving research API
-    // Return a minimal fixture-like view so callers can proceed
-    const stub: ResearchProjectView = {
-      project_id: projectId,
-      research_question: '',
-      current_activity: null,
-      budget_warning: null,
-      overview: { summary: '' },
-      literature: [],
-      hypotheses: [],
-      experiments: [],
-      evidence: [],
-      paper: { title: '', sections: [] },
+  } catch (err: unknown) {
+    const e = err as { status?: number; statusCode?: number; code?: string; message?: string }
+    const msg = String(e?.message ?? (err as unknown) ?? '')
+    const isNotFound =
+      e?.status === 404 ||
+      e?.statusCode === 404 ||
+      e?.code === 'NOT_FOUND' ||
+      msg.includes('404') ||
+      msg.toLowerCase().includes('not found') ||
+      msg.includes('NOT_FOUND') ||
+      msg.includes('missing on the Hermes backend')
+    if (isNotFound) {
+      const stub: ResearchProjectView = {
+        project_id: projectId,
+        research_question: '',
+        current_activity: null,
+        budget_warning: null,
+        overview: { summary: '' },
+        literature: [],
+        hypotheses: [],
+        experiments: [],
+        evidence: [],
+        paper: { title: '', sections: [] },
+      }
+      return stub
     }
-    // If backend missing, don't throw; return stub and let caller handle
-    // To surface real errors, re-throw if not a missing-endpoint error
-    // But for now always return stub on any error to keep UI resilient
-    void err
-    return stub
+    throw err
   }
 }
 
