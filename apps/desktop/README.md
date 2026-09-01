@@ -201,6 +201,35 @@ npm run test:desktop:platforms
 Run `npm run test:desktop:all` for install, boot, update, packaging, or other
 release-path changes.
 
+### ResearchOS acceptance (fake vs live providers)
+
+Deterministic local acceptance — uses the fake-provider harness (FakeLocal,
+FakeModal, FakeColab, fake literature source, in-memory credential store). No
+credentials or network required; each provider is independently skippable and
+secrets are redacted from logs/paper bundles:
+
+```bash
+npm run test:e2e -- e2e/researchos-acceptance.spec.ts
+# or: npx playwright test e2e/researchos-acceptance.spec.ts
+```
+
+Live provider smoke tests are **opt-in** and gated behind env flags. They are
+skipped by default and run only when the flag is `1`. Use them to verify real
+Modal / Colab CLI integrations without blocking local CI:
+
+```bash
+RESEARCHOS_LIVE_MODAL=1 npm run test:e2e -- e2e/researchos-acceptance.spec.ts
+RESEARCHOS_LIVE_COLAB=1 npm run test:e2e -- e2e/researchos-acceptance.spec.ts
+# both
+RESEARCHOS_LIVE_MODAL=1 RESEARCHOS_LIVE_COLAB=1 npm run test:e2e -- e2e/researchos-acceptance.spec.ts
+```
+
+When the env flags are absent, the live tests are skipped and the fake harness
+proves the workflow: createProject → approveManifest → approveAndRunLocalExperiment
+→ restart (DB persistence) → challengeLatestResult → paperBundle contains
+`validated-traceable`. Only validated evidence reaches the paper; reviewer
+identity reuses existing IDs; General Chat workspace is not regressed.
+
 ### Troubleshooting
 
 Boot logs land in `HERMES_HOME/logs/desktop.log` (includes backend output and recent Python tracebacks) — check it first if the app reports a boot failure.
