@@ -27,6 +27,7 @@ _CONFIRMED_SET = frozenset(
         "approve",
         "run",
         "go ahead",
+        "ok go ahead",
         "go",
         "proceed",
         "yes",
