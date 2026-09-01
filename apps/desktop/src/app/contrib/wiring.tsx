@@ -1274,3 +1274,9 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     </ContribWiringContext.Provider>
   )
 }
+
+// ResearchOS: expose provider readiness panel through existing Settings composition.
+// Re-export keeps Settings surface discoverable via wiring without adding a new core tool
+// or mutating chat history; skip leaves local execution available and repair invokes
+// backend readiness action without exposing credentials.
+export { ResearchProviderSettings } from '../settings/research-providers'
