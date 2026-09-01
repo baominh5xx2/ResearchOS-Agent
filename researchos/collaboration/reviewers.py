@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+from researchos.db.ensure import project_exists
 from researchos.db.repository import ResearchRepository
 from researchos.domain.events import ActorRef, ResearchEvent
 
@@ -70,39 +71,20 @@ class ReviewerService:
         self._repo = repository
 
     def _ensure_project_exists(self, project_id: str) -> None:
-        """Ensure project.created exists so collaboration events don't violate reduction.
+        """Fail-closed check for mutating collaboration paths.
 
-        reduce_project requires first event == project.created. If collaboration
-        is used before any project was created (opt_in/add_reviewer on not-yet-created
-        project), repo.append would raise ValueError: first event must be project.created.
-        To handle gracefully, create a minimal project.created if no events exist.
-        Uses a neutral system actor (desktop:owner) so auto-created owner does not
-        grant reviewer owner privileges.
+        Previously auto-created a minimal project.created if missing, which
+        shadowed real project creation, locked owner to a system actor, and
+        made opt_in on unknown silently create a project (spec says enqueue
+        on unknown is fail-closed None). Now delegates to the single helper
+        in researchos.db.ensure and raises if the project does not exist.
+
+        Read paths (can) do not call this helper at all and remain fail-closed
+        via _get_owner / _get_reviewers_map returning empty.
         """
-        try:
-            existing = self._repo.events(project_id)
-        except Exception:
-            existing = []
-        if existing:
+        if project_exists(self._repo, project_id):
             return
-        system_actor = ActorRef(kind="desktop", id="owner")
-        evt = ResearchEvent.create(
-            project_id=project_id,
-            event_type="project.created",
-            payload={"question": "auto", "primary_session_id": "system"},
-            actor=system_actor,
-        )
-        try:
-            self._repo.append(evt)
-        except ValueError:
-            # Concurrent creation race: if project now exists, suppress;
-            # otherwise re-raise so caller sees real validation error.
-            try:
-                if self._repo.events(project_id):
-                    return
-            except Exception:
-                pass
-            raise
+        raise ValueError(f"project not found: {project_id}")
 
     # -- persistence helpers --
 

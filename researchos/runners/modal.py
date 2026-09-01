@@ -61,17 +61,7 @@ class ModalClient(Protocol):
 
 # --- Helpers ---
 
-def _redact_env_value(key: str, value: str) -> str:
-    """Redact credential-bearing env values before persistence.
-
-    Matches keys containing 'token' or 'secret' case-insensitive (covers
-    *TOKEN*/*SECRET* per review: COLAB_TOKEN, SECRET_TOKEN, etc.).
-    Returns '[REDACTED]' for matching keys, original value otherwise.
-    """
-    lk = key.lower()
-    if "token" in lk or "secret" in lk:
-        return "[REDACTED]"
-    return value
+from researchos.security.redact import redact_env_value as _redact_env_value  # noqa: E402  # central env redaction
 
 
 def _write_environment_json(run_dir: Path, request: RunRequest) -> None:

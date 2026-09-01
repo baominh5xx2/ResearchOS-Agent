@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import abc
 import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Tuple
+
+from researchos.security.redact import redact as _central_redact
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,27 +60,8 @@ class CredentialStore(abc.ABC):
 
 
 def _redact_patterns(text: str, registered_secrets: list[str] | None = None) -> str:
-    if not isinstance(text, str):
-        text = str(text)
-    # redact registered secrets longest first
-    if registered_secrets:
-        for secret in sorted(registered_secrets, key=len, reverse=True):
-            if secret and secret in text:
-                text = text.replace(secret, "[REDACTED]")
-    # standard patterns — same as wandb/huggingface mirrors and readiness
-    text = re.sub(r"hf_[A-Za-z0-9_\-]+", "[REDACTED]", text)
-    text = re.sub(r"sk-[A-Za-z0-9_\-]+", "[REDACTED]", text)
-    text = re.sub(r"[A-Za-z0-9_\-]*secret[A-Za-z0-9_\-]*", "[REDACTED]", text, flags=re.IGNORECASE)
-    # any word containing token (case-insensitive) — but not bare word "token" itself
-    # (bare "token" appears in static help text, e.g. "modal token new", and must not be redacted)
-    def _token_repl(m: re.Match[str]) -> str:
-        s = m.group(0)
-        if s.lower() == "token":
-            return s
-        return "[REDACTED]"
-
-    text = re.sub(r"[A-Za-z0-9_\-]*token[A-Za-z0-9_\-]*", _token_repl, text, flags=re.IGNORECASE)
-    return text
+    """Thin wrapper over central redact (kept for backwards-compat and test import)."""
+    return _central_redact(text, registered_secrets=registered_secrets)
 
 
 class MemoryCredentialStore(CredentialStore):

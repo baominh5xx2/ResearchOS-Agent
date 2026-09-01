@@ -13,10 +13,11 @@ Global constraints:
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+from researchos.security.redact import redact as _central_redact
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,27 +34,8 @@ class MirrorReceipt:
 
 
 def _redact(text: str) -> str:
-    """Redact provider tokens/secrets from ``text``.
-
-    Replaces:
-    - ``hf_`` tokens (``hf_[A-Za-z0-9_-]+``)
-    - any word containing ``secret`` (case-insensitive)
-    - any word containing ``token`` (case-insensitive)
-    - ``sk-`` style keys
-
-    Returns text with all sensitive substrings replaced by ``[REDACTED]``.
-    """
-    if not isinstance(text, str):
-        text = str(text)
-    # hf_ tokens — must be first to avoid partial overlap with token/secret rules
-    text = re.sub(r"hf_[A-Za-z0-9_\-]+", "[REDACTED]", text)
-    # sk- keys (e.g., sk-proj-...)
-    text = re.sub(r"sk-[A-Za-z0-9_\-]+", "[REDACTED]", text)
-    # any word containing 'secret' (case-insensitive)
-    text = re.sub(r"[A-Za-z0-9_\-]*secret[A-Za-z0-9_\-]*", "[REDACTED]", text, flags=re.IGNORECASE)
-    # any word containing 'token' (case-insensitive) — after secret to avoid double
-    text = re.sub(r"[A-Za-z0-9_\-]*token[A-Za-z0-9_\-]*", "[REDACTED]", text, flags=re.IGNORECASE)
-    return text
+    """Redact provider tokens/secrets from ``text`` (delegates to central redact)."""
+    return _central_redact(text)
 
 
 class TelemetryMirror:

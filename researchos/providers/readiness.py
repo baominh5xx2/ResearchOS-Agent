@@ -14,9 +14,10 @@ and auth tokens without leaking secrets.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Literal
+
+from researchos.security.redact import redact as _central_redact
 
 ProviderState = Literal["not_installed", "needs_auth", "ready", "verification_failed"]
 
@@ -61,30 +62,8 @@ def _repair_for(provider: str) -> str:
 
 
 def _redact_text(text: str, registered_secrets: list[str] | None = None) -> str:
-    if not isinstance(text, str):
-        text = str(text)
-    # redact registered secrets longest first
-    if registered_secrets:
-        for secret in sorted(registered_secrets, key=len, reverse=True):
-            if secret and secret in text:
-                text = text.replace(secret, "[REDACTED]")
-    # standard token patterns — same as researchos/security/credentials.py and wandb/huggingface mirrors
-    # hf_ tokens
-    text = re.sub(r"hf_[A-Za-z0-9_\-]+", "[REDACTED]", text)
-    # sk- keys
-    text = re.sub(r"sk-[A-Za-z0-9_\-]+", "[REDACTED]", text)
-    # any word containing secret (case-insensitive)
-    text = re.sub(r"[A-Za-z0-9_\-]*secret[A-Za-z0-9_\-]*", "[REDACTED]", text, flags=re.IGNORECASE)
-    # any word containing token (case-insensitive) — but not bare word "token" itself
-    # (bare "token" appears in static help text, e.g. "modal token new", and must not be redacted)
-    def _token_repl(m: re.Match[str]) -> str:
-        s = m.group(0)
-        if s.lower() == "token":
-            return s
-        return "[REDACTED]"
-
-    text = re.sub(r"[A-Za-z0-9_\-]*token[A-Za-z0-9_\-]*", _token_repl, text, flags=re.IGNORECASE)
-    return text
+    """Thin wrapper over central redact (kept for backwards-compat)."""
+    return _central_redact(text, registered_secrets=registered_secrets)
 
 
 class ProviderReadinessService:
@@ -105,26 +84,20 @@ class ProviderReadinessService:
         self._system = system
         self._credential_store = credential_store
 
-    def _registered_secrets(self) -> list[str]:
-        secrets: list[str] = []
-        store = self._credential_store
-        if store is None:
-            return secrets
-        # Try to extract from MemoryCredentialStore / OSCredentialStore internal dict
-        for attr in ("_store", "_memory_fallback", "_secrets", "secrets"):
-            try:
-                d = getattr(store, attr, None)
-                if isinstance(d, dict):
-                    for v in d.values():
-                        if isinstance(v, str) and v:
-                            secrets.append(v)
-            except Exception:
-                continue
-        # Also try to handle dict-like store with values being secrets
-        return secrets
-
     def _redact(self, text: str) -> str:
-        return _redact_text(text, registered_secrets=self._registered_secrets())
+        # Delegate to store.redact when available — avoids brittle private-attr reflection.
+        # CredentialStore.redact already handles registered secrets + standard patterns
+        # with the correct bare-"token" guard. Fallback to central redact if store
+        # is absent or lacks redact.
+        store = self._credential_store
+        if store is not None:
+            try:
+                maybe = getattr(store, "redact", None)
+                if callable(maybe):
+                    return maybe(text)  # type: ignore[arg-type]
+            except Exception:
+                pass
+        return _central_redact(text)
 
     def repair_instruction(self, provider: str) -> str:
         """Return a non-empty repair instruction for provider (redacted)."""

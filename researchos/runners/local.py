@@ -28,14 +28,7 @@ from pathlib import Path
 
 from researchos.runners.base import ExperimentRunner, RunnerHandle, RunObserver, RunRequest
 from researchos.experiments.result import RunResult
-
-
-def _redact_env_value(key: str, value: str) -> str:
-    """Redact credential-bearing env values before persistence."""
-    lk = key.lower()
-    if "token" in lk or "secret" in lk:
-        return "[REDACTED]"
-    return value
+from researchos.security.redact import redact_env_value as _redact_env_value
 
 
 def _write_environment_json(run_dir: Path, request: RunRequest) -> None:

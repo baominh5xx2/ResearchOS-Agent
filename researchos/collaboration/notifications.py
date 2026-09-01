@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from researchos.db.ensure import project_exists
 from researchos.db.repository import ResearchRepository
 from researchos.domain.events import ActorRef, ResearchEvent
 
@@ -55,33 +56,20 @@ class NotificationService:
         self._system_actor = ActorRef(kind="desktop", id="owner")
 
     def _ensure_project_exists(self, project_id: str) -> None:
-        """Ensure project.created exists before appending collaboration events.
+        """Fail-closed check for mutating notification paths.
 
-        Mirrors ReviewerService._ensure_project_exists: if no events exist for
-        project_id, first append a minimal project.created so the DB reduction
-        (first event must be project.created) does not raise ValueError.
+        Previously auto-created a minimal project.created if missing, which
+        polluted the DB, shadowed real creation, and made opt_in on unknown
+        silently create a project (spec says enqueue on unknown is fail-closed
+        None). Now delegates to the single deduplicated helper in
+        researchos.db.ensure and raises if the project does not exist.
+
+        Read paths (is_opted_in, enqueue) do not call this helper at all and
+        remain fail-closed via event scan returning None.
         """
-        try:
-            existing = self._repo.events(project_id)
-        except Exception:
-            existing = []
-        if existing:
+        if project_exists(self._repo, project_id):
             return
-        evt = ResearchEvent.create(
-            project_id=project_id,
-            event_type="project.created",
-            payload={"question": "auto", "primary_session_id": "system"},
-            actor=self._system_actor,
-        )
-        try:
-            self._repo.append(evt)
-        except ValueError:
-            try:
-                if self._repo.events(project_id):
-                    return
-            except Exception:
-                pass
-            raise
+        raise ValueError(f"project not found: {project_id}")
 
     def opt_in(self, project_id: str, channel: str) -> None:
         """Enable notifications for project/channel.
