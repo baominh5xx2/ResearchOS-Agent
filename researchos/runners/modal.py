@@ -61,10 +61,23 @@ class ModalClient(Protocol):
 
 # --- Helpers ---
 
+def _redact_env_value(key: str, value: str) -> str:
+    """Redact credential-bearing env values before persistence.
+
+    Matches keys containing 'token' or 'secret' case-insensitive (covers
+    *TOKEN*/*SECRET* per review: COLAB_TOKEN, SECRET_TOKEN, etc.).
+    Returns '[REDACTED]' for matching keys, original value otherwise.
+    """
+    lk = key.lower()
+    if "token" in lk or "secret" in lk:
+        return "[REDACTED]"
+    return value
+
 
 def _write_environment_json(run_dir: Path, request: RunRequest) -> None:
+    redacted_env = {k: _redact_env_value(k, v) for k, v in dict(request.environment).items()}
     data = {
-        "environment": dict(request.environment),
+        "environment": redacted_env,
         "python_version": platform.python_version(),
         "executable": sys.executable,
         "platform": platform.platform(),
@@ -765,26 +778,42 @@ class ModalRunner(ExperimentRunner):
             except Exception:
                 pass
 
-        # Submit to provider
-        job_id = self._client.submit(bundle)
+        # Reconcile: if modal_job.json already exists, reuse job_id (remote jobs continue after Desktop closes)
+        # Mirrors ColabRunner reconcile at colab.py:860 — reopen after close must not submit duplicate remote job.
+        modal_job_path = run_dir / "modal_job.json"
+        existing_job_id: str | None = None
+        if modal_job_path.exists():
+            try:
+                data = json.loads(modal_job_path.read_text(encoding="utf-8"))
+                cand = data.get("job_id") or data.get("run_id")
+                if isinstance(cand, str) and cand.strip():
+                    existing_job_id = cand.strip()
+            except Exception:
+                existing_job_id = None
 
-        # Persist provider job ID to run metadata
-        try:
-            job_path = run_dir / "modal_job.json"
-            payload = {
-                "job_id": job_id,
-                "bundle": {
-                    "source_archive": str(bundle.source_archive),
-                    "manifest_path": str(bundle.manifest_path),
-                    "config_path": str(bundle.config_path),
-                    "lockfiles": [str(p) for p in bundle.lockfiles],
-                    "environment_manifest_hash": bundle.environment_manifest_hash,
-                },
-                "submitted_at": datetime.now(timezone.utc).isoformat(),
-            }
-            job_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-        except Exception:
-            pass
+        if existing_job_id:
+            job_id = existing_job_id
+        else:
+            # Submit to provider
+            job_id = self._client.submit(bundle)
+
+            # Persist provider job ID to run metadata
+            try:
+                job_path = modal_job_path
+                payload = {
+                    "job_id": job_id,
+                    "bundle": {
+                        "source_archive": str(bundle.source_archive),
+                        "manifest_path": str(bundle.manifest_path),
+                        "config_path": str(bundle.config_path),
+                        "lockfiles": [str(p) for p in bundle.lockfiles],
+                        "environment_manifest_hash": bundle.environment_manifest_hash,
+                    },
+                    "submitted_at": datetime.now(timezone.utc).isoformat(),
+                }
+                job_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+            except Exception:
+                pass
 
         started_at = datetime.now(timezone.utc)
         handle = _ModalHandle(
