@@ -7,6 +7,11 @@ const { activeGatewayMock } = vi.hoisted(() => ({ activeGatewayMock: vi.fn() }))
 
 vi.mock('@/store/gateway', () => ({ activeGateway: activeGatewayMock }))
 
+vi.mock('@/store/session', async () => {
+  const { atom } = await import('nanostores')
+  return { $activeSessionId: atom<string | null>(null) }
+})
+
 // Mock CopilotKit provider before importing workspace
 vi.mock('@copilotkit/react-core', () => ({
   CopilotKit: ({ children }: { children: React.ReactNode }) => <div data-testid="copilotkit-provider">{children}</div>,
@@ -151,7 +156,7 @@ describe('ResearchWorkspace', () => {
         session_id: 'session-4',
         project_id: 'p-1'
       })
-      expect(screen.getByTestId('research-inspector').textContent).toMatch(/Loaded from the gateway/)
+      expect($researchProject.get()['p-1']).toMatchObject({ research_question: 'Loaded from the gateway' })
     })
   })
 

@@ -92,6 +92,10 @@ export async function loadResearchProject(
     project_id: projectId
   })
 
+  if (!projection || typeof projection !== 'object') {
+    throw new Error('research.project.get returned an invalid projection')
+  }
+
   return {
     project_id: projection.project_id ?? projectId,
     research_question: projection.research_question ?? '',

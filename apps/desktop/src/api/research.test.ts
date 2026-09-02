@@ -51,4 +51,14 @@ describe('Research gateway adapter', () => {
       intent
     })
   })
+
+  it('reports a malformed project response as a gateway boundary error', async () => {
+    const gateway = {
+      request: vi.fn().mockResolvedValue(null)
+    }
+
+    await expect(loadResearchProject(gateway, 'session-4', 'project-7')).rejects.toThrow(
+      'research.project.get returned an invalid projection'
+    )
+  })
 })
