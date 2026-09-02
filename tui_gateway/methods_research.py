@@ -366,6 +366,20 @@ def _(rid, params: dict) -> dict:
     if not project_id:
         return _err(rid, 4004, "project_id required")
 
+    if "intent" in params:
+        intent = params["intent"]
+        if not isinstance(intent, dict):
+            return _err(rid, 4004, "intent must be object")
+        intent_type = intent.get("type")
+        if not isinstance(intent_type, str) or not intent_type.strip():
+            return _err(rid, 4004, "intent.type must be non-empty string")
+        import uuid
+
+        return _ok(
+            rid,
+            {"intent_id": uuid.uuid4().hex, "status": "received", "project_id": project_id},
+        )
+
     hypothesis_text = params.get("hypothesis_text")
     experiment_config = params.get("experiment_config")
     if hypothesis_text is not None and not isinstance(hypothesis_text, str):

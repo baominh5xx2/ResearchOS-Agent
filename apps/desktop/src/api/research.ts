@@ -1,5 +1,3 @@
-import { hermesApi } from './client'
-
 export type DetailKind = 'overview' | 'literature' | 'hypothesis' | 'experiment' | 'evidence' | 'paper'
 
 export interface ResearchIntent {
@@ -10,9 +8,13 @@ export interface ResearchIntent {
 }
 
 export interface IntentReceipt {
-  ok: boolean
   intent_id: string
-  message?: string
+  status: 'received'
+  project_id: string
+}
+
+export interface ResearchGateway {
+  request<T>(method: string, params: Record<string, unknown>): Promise<T>
 }
 
 export interface LiteratureEntry {
@@ -79,45 +81,28 @@ export interface ResearchEvent {
   id?: string
 }
 
-/**
- * Fetch a research project view by id.
- * For now, delegates to the backend REST endpoint if available,
- * otherwise resolves with a minimal stub (tests mock this).
- */
-export async function getResearchProject(projectId: string): Promise<ResearchProjectView> {
-  if (!projectId) throw new Error('projectId required')
-  // Prefer backend REST if configured
-  try {
-    return await hermesApi<ResearchProjectView>({
-      path: `/api/research/projects/${encodeURIComponent(projectId)}`,
-    })
-  } catch (err: unknown) {
-    const e = err as { status?: number; statusCode?: number; code?: string; message?: string }
-    const msg = String(e?.message ?? (err as unknown) ?? '')
-    const isNotFound =
-      e?.status === 404 ||
-      e?.statusCode === 404 ||
-      e?.code === 'NOT_FOUND' ||
-      msg.includes('404') ||
-      msg.toLowerCase().includes('not found') ||
-      msg.includes('NOT_FOUND') ||
-      msg.includes('missing on the Hermes backend')
-    if (isNotFound) {
-      const stub: ResearchProjectView = {
-        project_id: projectId,
-        research_question: '',
-        current_activity: null,
-        budget_warning: null,
-        overview: { summary: '' },
-        literature: [],
-        hypotheses: [],
-        experiments: [],
-        evidence: [],
-        paper: { title: '', sections: [] },
-      }
-      return stub
-    }
-    throw err
+/** Load and normalize the gateway projection into the shape Desktop renders. */
+export async function loadResearchProject(
+  gateway: ResearchGateway,
+  sessionId: string,
+  projectId: string
+): Promise<ResearchProjectView> {
+  const projection = await gateway.request<Partial<ResearchProjectView>>('research.project.get', {
+    session_id: sessionId,
+    project_id: projectId
+  })
+
+  return {
+    project_id: projection.project_id ?? projectId,
+    research_question: projection.research_question ?? '',
+    current_activity: projection.current_activity ?? null,
+    budget_warning: projection.budget_warning ?? null,
+    overview: projection.overview ?? { summary: '' },
+    literature: projection.literature ?? [],
+    hypotheses: projection.hypotheses ?? [],
+    experiments: projection.experiments ?? [],
+    evidence: projection.evidence ?? [],
+    paper: projection.paper ?? { title: '', sections: [] }
   }
 }
 
@@ -126,13 +111,14 @@ export async function getResearchProject(projectId: string): Promise<ResearchPro
  * Read-only Inspector never calls this; chat / quick actions do.
  */
 export async function submitResearchIntent(
+  gateway: ResearchGateway,
+  sessionId: string,
   projectId: string,
   intent: ResearchIntent
 ): Promise<IntentReceipt> {
-  if (!projectId) throw new Error('projectId required')
-  return hermesApi<IntentReceipt>({
-    path: `/api/research/projects/${encodeURIComponent(projectId)}/intents`,
-    method: 'POST',
-    body: { intent },
+  return gateway.request<IntentReceipt>('research.intent.submit', {
+    session_id: sessionId,
+    project_id: projectId,
+    intent
   })
 }

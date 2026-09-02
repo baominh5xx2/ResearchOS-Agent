@@ -217,6 +217,46 @@ def test_research_intent_submit_returns_receipt_and_no_confirmed(repo: ResearchR
     assert not any(e.event_type == "decision.confirmed" and e.payload.get("decision_id") == result["decision_id"] for e in events)  # type: ignore
 
 
+def test_research_intent_object_returns_receipt_without_recording_canonical_state(repo: ResearchRepository, tmp_path: Path) -> None:
+    db_path = str(repo.path)
+    _ensure_sessions("primary")
+    before = repo.events("p-1")
+
+    resp = _call(
+        "research.intent.submit",
+        _db_params(
+            db_path,
+            {
+                "project_id": "p-1",
+                "session_id": "primary",
+                "intent": {"type": "hypothesis.propose", "payload": {"text": "test a baseline"}},
+            },
+        ),
+    )
+
+    assert resp["result"]["status"] == "received"
+    assert resp["result"]["project_id"] == "p-1"
+    assert isinstance(resp["result"]["intent_id"], str)
+    assert resp["result"]["intent_id"]
+    assert "decision_id" not in resp["result"]
+    assert repo.events("p-1") == before
+
+
+@pytest.mark.parametrize("intent", [None, [], {"type": ""}, {"type": "   "}, {"type": 7}])
+def test_research_intent_object_requires_non_empty_string_type(
+    repo: ResearchRepository, tmp_path: Path, intent: object
+) -> None:
+    db_path = str(repo.path)
+    _ensure_sessions("primary")
+
+    resp = _call(
+        "research.intent.submit",
+        _db_params(db_path, {"project_id": "p-1", "session_id": "primary", "intent": intent}),
+    )
+
+    assert resp["error"]["code"] == 4004
+
+
 def test_research_decision_confirm_ok_and_needs_clarification(repo: ResearchRepository, tmp_path: Path) -> None:
     db_path = str(repo.path)
     _ensure_sessions("primary")
