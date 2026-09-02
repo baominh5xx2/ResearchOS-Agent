@@ -3,20 +3,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+const { activeGatewayMock } = vi.hoisted(() => ({ activeGatewayMock: vi.fn() }))
+
+vi.mock('@/store/gateway', () => ({ activeGateway: activeGatewayMock }))
+
 // Mock CopilotKit provider before importing workspace
 vi.mock('@copilotkit/react-core', () => ({
   CopilotKit: ({ children }: { children: React.ReactNode }) => <div data-testid="copilotkit-provider">{children}</div>,
   useCopilotAction: vi.fn(),
-  useCopilotChat: vi.fn(() => ({ visibleMessages: [] })),
+  useCopilotChat: vi.fn(() => ({ visibleMessages: [] }))
 }))
 
 vi.mock('@copilotkit/react-ui', () => ({
-  CopilotSidebar: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  CopilotSidebar: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
 }))
 
 import { ResearchWorkspace } from './research-workspace'
-import * as researchApi from '@/api/research'
 import { $researchProject } from '@/store/research'
+import { $activeSessionId } from '@/store/session'
 import type { ResearchProjectView } from '@/api/research'
 
 // userEvent compatibility shim
@@ -26,9 +30,18 @@ try {
   const ue = require('@testing-library/user-event')
   const maybe = ue.default ?? ue
   userEvent = maybe.setup ? maybe.setup() : maybe
-  if (!userEvent.click) userEvent = { click: async (el: Element) => { void fireEvent.click(el) } }
+  if (!userEvent.click)
+    userEvent = {
+      click: async (el: Element) => {
+        void fireEvent.click(el)
+      }
+    }
 } catch {
-  userEvent = { click: async (el: Element) => { void fireEvent.click(el) } }
+  userEvent = {
+    click: async (el: Element) => {
+      void fireEvent.click(el)
+    }
+  }
 }
 
 const fixture: ResearchProjectView = {
@@ -37,18 +50,18 @@ const fixture: ResearchProjectView = {
   current_activity: 'Running experiment e-03',
   budget_warning: null,
   overview: { summary: 'Project overview summary' },
-  literature: [
-    { id: 'l-01', title: 'Paper A: X and Y', source: 'arxiv' },
-  ],
+  literature: [{ id: 'l-01', title: 'Paper A: X and Y', source: 'arxiv' }],
   hypotheses: [{ id: 'h-01', title: 'H1: X improves Y', status: 'active' }],
   experiments: [{ id: 'run-1', title: 'Experiment run-1', hypothesis_id: 'h-01', status: 'running' }],
   evidence: [{ id: 'ev-01', claim: 'e-03 supports H1', validated: false }],
-  paper: { title: 'Draft Paper', sections: [{ id: 'sec-01', title: 'Introduction' }] },
+  paper: { title: 'Draft Paper', sections: [{ id: 'sec-01', title: 'Introduction' }] }
 }
 
 describe('ResearchWorkspace', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    activeGatewayMock.mockReturnValue(null)
+    $activeSessionId.set(null)
     $researchProject.set({ 'p-1': fixture })
     // clean DOM between tests that might leave global listeners
     // @ts-ignore mock reset for hermesDesktop if present
@@ -63,6 +76,7 @@ describe('ResearchWorkspace', () => {
     const w = globalThis as any
     if (w.__researchTestReset) w.__researchTestReset()
     $researchProject.set({})
+    $activeSessionId.set(null)
   })
 
   it('mounts with projectId prop and renders research workspace container', () => {
@@ -101,37 +115,44 @@ describe('ResearchWorkspace', () => {
     expect(wsSource).not.toMatch(/dangerouslySetInnerHTML/)
   })
 
-  it('turns a quick action into an intent rather than a database mutation', async () => {
-    const submitSpy = vi.spyOn(researchApi, 'submitResearchIntent').mockResolvedValue({ ok: true, intent_id: 'intent-1' } as any)
-    // ensure spy is not pre-called
+  it('submits a real card click through the active gateway and session', async () => {
+    const gateway = {
+      request: vi.fn().mockResolvedValue({ intent_id: 'intent-1', status: 'received', project_id: 'p-1' })
+    }
+    activeGatewayMock.mockReturnValue(gateway)
+    $activeSessionId.set('session-4')
+
     render(<ResearchWorkspace projectId="p-1" />)
     const btn = screen.getByRole('button', { name: 'Use this direction' })
-    expect(btn).toBeTruthy()
     await userEvent.click(btn)
-    expect(submitSpy).toHaveBeenCalledWith('p-1', expect.objectContaining({ type: 'use_direction' }))
-    // Must NOT call direct DB mutation like $researchProject.set directly via quick action
-    // We check that after click, the inspector's project wasn't mutated synchronously via store bypass - submit was the only mutation path
-    // The spy proves intent path
-    expect(submitSpy).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(gateway.request).toHaveBeenCalledWith('research.intent.submit', {
+        session_id: 'session-4',
+        project_id: 'p-1',
+        intent: { type: 'use_direction', payload: { source: 'project-brief' } }
+      })
+    })
   })
 
-  it('quick actions route correctly and do not perform direct DB mutations', async () => {
-    const submitSpy = vi.spyOn(researchApi, 'submitResearchIntent').mockResolvedValue({ ok: true, intent_id: 'intent-2' } as any)
+  it('hydrates the workspace projection through the active gateway', async () => {
+    const gateway = {
+      request: vi.fn().mockResolvedValue({
+        project_id: 'p-1',
+        research_question: 'Loaded from the gateway'
+      })
+    }
+    activeGatewayMock.mockReturnValue(gateway)
+    $activeSessionId.set('session-4')
+    $researchProject.set({})
+
     render(<ResearchWorkspace projectId="p-1" />)
-    // Ensure cards have no direct DB mutation imports
-    const cardsPath = path.resolve(__dirname, './cards.tsx')
-    const source = fs.readFileSync(cardsPath, 'utf-8')
-    // cards should call submitResearchIntent, not $researchProject or direct store mutation
-    expect(source).toMatch(/submitResearchIntent/)
-    // should NOT directly import applyResearchEvent or $researchProject for mutation
-    // It's okay to read store, but not to write via quick action - check no direct set
-    // At least ensure no direct assignment to store in cards quick action handler
-    // This is a soft check: cards should not import $researchProject setter that does mutation
-    // We allow reading but quick action must go through intent
-    // Verify click still goes via intent
-    const btn = screen.getByRole('button', { name: 'Use this direction' })
-    await userEvent.click(btn)
-    expect(submitSpy).toHaveBeenCalledWith('p-1', expect.objectContaining({ type: 'use_direction' }))
+    await waitFor(() => {
+      expect(gateway.request).toHaveBeenCalledWith('research.project.get', {
+        session_id: 'session-4',
+        project_id: 'p-1'
+      })
+      expect(screen.getByTestId('research-inspector').textContent).toMatch(/Loaded from the gateway/)
+    })
   })
 
   it('completed activity remains visible as frozen transcript snapshot (emitActivityComplete -> data-frozen true)', async () => {
@@ -174,7 +195,7 @@ describe('ResearchWorkspace', () => {
     const updatedFixture: ResearchProjectView = {
       ...fixture,
       experiments: [{ id: 'run-1', title: 'Experiment run-1 UPDATED', hypothesis_id: 'h-01', status: 'completed' }],
-      current_activity: 'New activity after freeze',
+      current_activity: 'New activity after freeze'
     }
     $researchProject.set({ 'p-1': updatedFixture })
     // Inspector should reflect new activity (live)

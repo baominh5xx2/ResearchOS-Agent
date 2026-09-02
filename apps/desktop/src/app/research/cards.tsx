@@ -12,6 +12,8 @@
 
 import { submitResearchIntent } from '@/api/research'
 import type { ExperimentEntry, ResearchProjectView } from '@/api/research'
+import { activeGateway } from '@/store/gateway'
+import { $activeSessionId } from '@/store/session'
 
 export type ResearchCardProps = {
   projectId: string
@@ -28,6 +30,14 @@ function cardBaseTestId(title: string): string {
   return `research-card-${title.toLowerCase().replace(/\s+/g, '-')}`
 }
 
+function submitCardIntent(projectId: string, intent: Parameters<typeof submitResearchIntent>[3]): void {
+  const gateway = activeGateway()
+  const sessionId = $activeSessionId.get()
+  if (!gateway || !sessionId) return
+
+  void submitResearchIntent(gateway, sessionId, projectId, intent).catch(() => undefined)
+}
+
 export function ProjectBriefCard({ projectId, isFrozen = false }: ResearchCardProps) {
   const frozen = isFrozen ? 'true' : 'false'
   return (
@@ -36,14 +46,11 @@ export function ProjectBriefCard({ projectId, isFrozen = false }: ResearchCardPr
       <p className="text-sm text-muted-foreground">Canonical project overview and research question.</p>
       <button
         type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'use_direction', payload: { source: 'project-brief' } })}
+        onClick={() => submitCardIntent(projectId, { type: 'use_direction', payload: { source: 'project-brief' } })}
       >
         Use this direction
       </button>
-      <button
-        type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'refine_brief' })}
-      >
+      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'refine_brief' })}>
         Refine brief
       </button>
     </div>
@@ -58,14 +65,11 @@ export function LiteratureSearchCard({ projectId, isFrozen = false }: ResearchCa
       <p className="text-sm text-muted-foreground">Federated search across multiple sources.</p>
       <button
         type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'pin_paper', payload: { source: 'literature' } })}
+        onClick={() => submitCardIntent(projectId, { type: 'pin_paper', payload: { source: 'literature' } })}
       >
         Pin paper
       </button>
-      <button
-        type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'start_search' })}
-      >
+      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'start_search' })}>
         Search again
       </button>
     </div>
@@ -80,14 +84,11 @@ export function HypothesisProposalCard({ projectId, isFrozen = false }: Research
       <p className="text-sm text-muted-foreground">Proposed hypotheses with rationale and risks.</p>
       <button
         type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'use_direction', payload: { source: 'hypothesis' } })}
+        onClick={() => submitCardIntent(projectId, { type: 'use_direction', payload: { source: 'hypothesis' } })}
       >
         Adopt hypothesis
       </button>
-      <button
-        type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'reject_hypothesis' })}
-      >
+      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'reject_hypothesis' })}>
         Reject
       </button>
     </div>
@@ -100,16 +101,10 @@ export function ExperimentPlanCard({ projectId, isFrozen = false }: ResearchCard
     <div data-testid={cardBaseTestId('Experiment Plan')} data-frozen={frozen} className="research-card">
       <h3>Experiment Plan</h3>
       <p className="text-sm text-muted-foreground">Planned experiment with controls and metrics.</p>
-      <button
-        type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'approve_plan' })}
-      >
+      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'approve_plan' })}>
         Approve plan
       </button>
-      <button
-        type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'use_direction', target_id: 'plan-1' })}
-      >
+      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'use_direction', target_id: 'plan-1' })}>
         Adopt plan direction
       </button>
     </div>
@@ -121,7 +116,7 @@ export function RunStatusCard({
   isFrozen = false,
   activityId = 'run-1',
   experiment,
-  frozenSnapshot,
+  frozenSnapshot
 }: ResearchCardProps & LiveExperimentProps) {
   const frozen = isFrozen ? 'true' : 'false'
   // Live card: reads $researchProject (via ResearchCards -> project.experiments)
@@ -135,15 +130,12 @@ export function RunStatusCard({
     <div data-testid={`research-card-${activityId}`} data-frozen={frozen} className="research-card">
       <h3>Run Status</h3>
       <p className="text-sm">{displayText}</p>
-      <button
-        type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'approve_run', target_id: activityId })}
-      >
+      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'approve_run', target_id: activityId })}>
         Approve run
       </button>
       <button
         type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'use_direction', target_id: activityId })}
+        onClick={() => submitCardIntent(projectId, { type: 'use_direction', target_id: activityId })}
       >
         Follow this run
       </button>
@@ -157,15 +149,12 @@ export function ResultReviewCard({ projectId, isFrozen = false }: ResearchCardPr
     <div data-testid={cardBaseTestId('Result Review')} data-frozen={frozen} className="research-card">
       <h3>Result Review</h3>
       <p className="text-sm text-muted-foreground">Evidence review with confounders and uncertainty.</p>
-      <button
-        type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'validate_evidence' })}
-      >
+      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'validate_evidence' })}>
         Validate
       </button>
       <button
         type="button"
-        onClick={() => void submitResearchIntent(projectId, { type: 'use_direction', payload: { source: 'review' } })}
+        onClick={() => submitCardIntent(projectId, { type: 'use_direction', payload: { source: 'review' } })}
       >
         Apply insight
       </button>
@@ -183,7 +172,7 @@ export const RESEARCH_CARDS_CATALOG = [
   { key: 'hypothesis-proposal', title: 'Hypothesis Proposal', component: HypothesisProposalCard },
   { key: 'experiment-plan', title: 'Experiment Plan', component: ExperimentPlanCard },
   { key: 'run-status', title: 'Run Status', component: RunStatusCard },
-  { key: 'result-review', title: 'Result Review', component: ResultReviewCard },
+  { key: 'result-review', title: 'Result Review', component: ResultReviewCard }
 ] as const
 
 /**
@@ -200,7 +189,7 @@ export function ResearchCards({
   projectId,
   project,
   frozenIds,
-  frozenSnapshots,
+  frozenSnapshots
 }: {
   projectId: string
   project?: ResearchProjectView | null

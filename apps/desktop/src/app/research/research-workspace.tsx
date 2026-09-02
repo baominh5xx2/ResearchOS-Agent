@@ -18,8 +18,11 @@ import { CopilotKit } from '@copilotkit/react-core'
 
 import { ResearchInspector } from './research-inspector'
 import { ResearchCards } from './cards'
-import { $researchProject } from '@/store/research'
+import { loadResearchProject } from '@/api/research'
 import type { ResearchProjectView } from '@/api/research'
+import { activeGateway } from '@/store/gateway'
+import { $researchProject, setResearchProjectView } from '@/store/research'
+import { $activeSessionId } from '@/store/session'
 
 export interface ResearchWorkspaceProps {
   projectId: string
@@ -31,6 +34,8 @@ export interface ResearchWorkspaceProps {
  */
 export function ResearchWorkspace({ projectId }: ResearchWorkspaceProps) {
   const projects = useStore($researchProject)
+  const sessionId = useStore($activeSessionId)
+  const gateway = activeGateway()
   const project: ResearchProjectView = useMemo(() => {
     const p = projects[projectId]
     if (p) return p
@@ -45,9 +50,24 @@ export function ResearchWorkspace({ projectId }: ResearchWorkspaceProps) {
       hypotheses: [],
       experiments: [{ id: 'run-1', title: 'Experiment run-1', hypothesis_id: null, status: 'running' }],
       evidence: [],
-      paper: { title: '', sections: [] },
+      paper: { title: '', sections: [] }
     }
   }, [projects, projectId])
+
+  useEffect(() => {
+    if (!gateway || !sessionId) return
+    let cancelled = false
+
+    void loadResearchProject(gateway, sessionId, projectId)
+      .then(view => {
+        if (!cancelled) setResearchProjectView(view)
+      })
+      .catch(() => undefined)
+
+    return () => {
+      cancelled = true
+    }
+  }, [gateway, projectId, sessionId])
 
   // Frozen transcript state — separate from live Inspector.
   // Cards that have completed preserve final props; Inspector stays live.
@@ -91,7 +111,7 @@ export function ResearchWorkspace({ projectId }: ResearchWorkspaceProps) {
     const existing = (w as unknown as { app?: unknown }).app
     if (!existing) {
       ;(w as unknown as { app: unknown }).app = {
-        research: { emitActivityComplete },
+        research: { emitActivityComplete }
       }
     } else if (typeof existing === 'object' && existing !== null && !('research' in (existing as object))) {
       ;(existing as Record<string, unknown>).research = { emitActivityComplete }
@@ -138,11 +158,15 @@ export function ResearchWorkspace({ projectId }: ResearchWorkspaceProps) {
     } else {
       // Fallback: try legacy IPC name used in main.ts
       const anyWindow = window as unknown as { hermesDesktop?: Record<string, unknown> }
-      const getUrl = (anyWindow.hermesDesktop as unknown as Record<string, () => Promise<string | null>>)?.['get-research-copilot-url']
+      const getUrl = (anyWindow.hermesDesktop as unknown as Record<string, () => Promise<string | null>>)?.[
+        'get-research-copilot-url'
+      ]
       if (typeof getUrl === 'function') {
-        void getUrl().then(url => {
-          if (url) setRuntimeUrl(url)
-        }).catch(() => {})
+        void getUrl()
+          .then(url => {
+            if (url) setRuntimeUrl(url)
+          })
+          .catch(() => {})
       }
     }
   }, [])
@@ -164,7 +188,8 @@ export function ResearchWorkspace({ projectId }: ResearchWorkspaceProps) {
           <div className="flex-1 overflow-auto p-4">
             <h2 className="mb-3 text-lg font-semibold">Research Chat — {projectId}</h2>
             <p className="mb-4 text-sm text-muted-foreground">
-              Primary Hermes chat for project {projectId}. Research workspace uses AG-UI activity cards (A2UI fixed catalog).
+              Primary Hermes chat for project {projectId}. Research workspace uses AG-UI activity cards (A2UI fixed
+              catalog).
             </p>
             <ResearchCards
               projectId={projectId}
