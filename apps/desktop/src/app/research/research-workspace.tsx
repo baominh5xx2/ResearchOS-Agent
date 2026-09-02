@@ -13,29 +13,36 @@
  */
 
 import { useStore } from '@nanostores/react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CopilotKit } from '@copilotkit/react-core'
 
 import { ResearchInspector } from './research-inspector'
 import { ResearchCards } from './cards'
 import { loadResearchProject } from '@/api/research'
 import type { ResearchProjectView } from '@/api/research'
-import { activeGateway } from '@/store/gateway'
+import { $gateway } from '@/store/gateway'
 import { $researchProject, setResearchProjectView } from '@/store/research'
 import { $activeSessionId } from '@/store/session'
+import type { HermesGateway } from '@/hermes'
+import type { ResearchQuickAction } from './cards'
 
 export interface ResearchWorkspaceProps {
   projectId: string
+  chat?: ReactNode
+  gateway?: HermesGateway | null
 }
 
 /**
  * Workspace component with projectId prop (typed store, chat primary,
  * Inspector read-only). Rendered at /research/:projectId.
  */
-export function ResearchWorkspace({ projectId }: ResearchWorkspaceProps) {
+export function ResearchWorkspace({ projectId, chat, gateway: gatewayProp }: ResearchWorkspaceProps) {
   const projects = useStore($researchProject)
   const sessionId = useStore($activeSessionId)
-  const gateway = activeGateway()
+  // Subscribe rather than snapshotting activeGateway(): an initially closed
+  // gateway must hydrate the Inspector as soon as it becomes available.
+  const storeGateway = useStore($gateway)
+  const gateway = gatewayProp ?? storeGateway
   const project: ResearchProjectView = useMemo(() => {
     const p = projects[projectId]
     if (p) return p
@@ -48,7 +55,7 @@ export function ResearchWorkspace({ projectId }: ResearchWorkspaceProps) {
       overview: { summary: '' },
       literature: [],
       hypotheses: [],
-      experiments: [{ id: 'run-1', title: 'Experiment run-1', hypothesis_id: null, status: 'running' }],
+      experiments: [],
       evidence: [],
       paper: { title: '', sections: [] }
     }
@@ -68,6 +75,22 @@ export function ResearchWorkspace({ projectId }: ResearchWorkspaceProps) {
       cancelled = true
     }
   }, [gateway, projectId, sessionId])
+
+  const handleQuickAction = useCallback(
+    (intent: ResearchQuickAction) => {
+      const targetSessionId = project?.primary_session_id ?? sessionId
+      if (!gateway || !targetSessionId) return
+      // This is intentionally a normal Hermes turn. The agent summarizes and
+      // asks for confirmation before canonical Research state is committed.
+      void gateway
+        .request('prompt.submit', {
+          session_id: targetSessionId,
+          text: `[Research quick action for project ${projectId}] ${JSON.stringify(intent)}`
+        })
+        .catch(() => undefined)
+    },
+    [gateway, project?.primary_session_id, projectId, sessionId]
+  )
 
   // Frozen transcript state — separate from live Inspector.
   // Cards that have completed preserve final props; Inspector stays live.
@@ -185,17 +208,14 @@ export function ResearchWorkspace({ projectId }: ResearchWorkspaceProps) {
       >
         {/* Primary chat area — remains the main interaction surface */}
         <div data-testid="research-chat" className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-1 overflow-auto p-4">
-            <h2 className="mb-3 text-lg font-semibold">Research Chat — {projectId}</h2>
-            <p className="mb-4 text-sm text-muted-foreground">
-              Primary Hermes chat for project {projectId}. Research workspace uses AG-UI activity cards (A2UI fixed
-              catalog).
-            </p>
+          {chat ?? <div className="flex-1" data-testid="research-chat-unavailable" />}
+          <div className="border-t p-4">
             <ResearchCards
               projectId={projectId}
               project={project}
               frozenIds={frozenIds}
               frozenSnapshots={frozenSnapshots}
+              onQuickAction={handleQuickAction}
             />
           </div>
         </div>

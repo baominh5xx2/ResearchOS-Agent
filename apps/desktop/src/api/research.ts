@@ -54,6 +54,7 @@ export interface PaperSection {
 
 export interface ResearchProjectView {
   project_id: string
+  primary_session_id?: string
   research_question: string
   current_activity?: string | null
   budget_warning?: string | null
@@ -98,6 +99,7 @@ export async function loadResearchProject(
 
   return {
     project_id: projection.project_id ?? projectId,
+    primary_session_id: projection.primary_session_id,
     research_question: projection.research_question ?? '',
     current_activity: projection.current_activity ?? null,
     budget_warning: projection.budget_warning ?? null,

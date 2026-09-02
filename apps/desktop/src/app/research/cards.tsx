@@ -10,10 +10,7 @@
  * props in transcript state while live Inspector stays separate.
  */
 
-import { submitResearchIntent } from '@/api/research'
 import type { ExperimentEntry, ResearchProjectView } from '@/api/research'
-import { activeGateway } from '@/store/gateway'
-import { $activeSessionId } from '@/store/session'
 
 export type ResearchCardProps = {
   projectId: string
@@ -30,15 +27,10 @@ function cardBaseTestId(title: string): string {
   return `research-card-${title.toLowerCase().replace(/\s+/g, '-')}`
 }
 
-function submitCardIntent(projectId: string, intent: Parameters<typeof submitResearchIntent>[3]): void {
-  const gateway = activeGateway()
-  const sessionId = $activeSessionId.get()
-  if (!gateway || !sessionId) return
+export type ResearchQuickAction = { type: string; target_id?: string; payload?: Record<string, unknown> }
+type QuickActionProps = { onQuickAction?: (intent: ResearchQuickAction) => void }
 
-  void submitResearchIntent(gateway, sessionId, projectId, intent).catch(() => undefined)
-}
-
-export function ProjectBriefCard({ projectId, isFrozen = false }: ResearchCardProps) {
+export function ProjectBriefCard({ projectId: _projectId, isFrozen = false, onQuickAction }: ResearchCardProps & QuickActionProps) {
   const frozen = isFrozen ? 'true' : 'false'
   return (
     <div data-testid={cardBaseTestId('Project Brief')} data-frozen={frozen} className="research-card">
@@ -46,18 +38,18 @@ export function ProjectBriefCard({ projectId, isFrozen = false }: ResearchCardPr
       <p className="text-sm text-muted-foreground">Canonical project overview and research question.</p>
       <button
         type="button"
-        onClick={() => submitCardIntent(projectId, { type: 'use_direction', payload: { source: 'project-brief' } })}
+        onClick={() => onQuickAction?.({ type: 'use_direction', payload: { source: 'project-brief' } })}
       >
         Use this direction
       </button>
-      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'refine_brief' })}>
+      <button type="button" onClick={() => onQuickAction?.({ type: 'refine_brief' })}>
         Refine brief
       </button>
     </div>
   )
 }
 
-export function LiteratureSearchCard({ projectId, isFrozen = false }: ResearchCardProps) {
+export function LiteratureSearchCard({ projectId: _projectId, isFrozen = false, onQuickAction }: ResearchCardProps & QuickActionProps) {
   const frozen = isFrozen ? 'true' : 'false'
   return (
     <div data-testid={cardBaseTestId('Literature Search')} data-frozen={frozen} className="research-card">
@@ -65,18 +57,18 @@ export function LiteratureSearchCard({ projectId, isFrozen = false }: ResearchCa
       <p className="text-sm text-muted-foreground">Federated search across multiple sources.</p>
       <button
         type="button"
-        onClick={() => submitCardIntent(projectId, { type: 'pin_paper', payload: { source: 'literature' } })}
+        onClick={() => onQuickAction?.({ type: 'pin_paper', payload: { source: 'literature' } })}
       >
         Pin paper
       </button>
-      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'start_search' })}>
+      <button type="button" onClick={() => onQuickAction?.({ type: 'start_search' })}>
         Search again
       </button>
     </div>
   )
 }
 
-export function HypothesisProposalCard({ projectId, isFrozen = false }: ResearchCardProps) {
+export function HypothesisProposalCard({ projectId: _projectId, isFrozen = false, onQuickAction }: ResearchCardProps & QuickActionProps) {
   const frozen = isFrozen ? 'true' : 'false'
   return (
     <div data-testid={cardBaseTestId('Hypothesis Proposal')} data-frozen={frozen} className="research-card">
@@ -84,27 +76,27 @@ export function HypothesisProposalCard({ projectId, isFrozen = false }: Research
       <p className="text-sm text-muted-foreground">Proposed hypotheses with rationale and risks.</p>
       <button
         type="button"
-        onClick={() => submitCardIntent(projectId, { type: 'use_direction', payload: { source: 'hypothesis' } })}
+        onClick={() => onQuickAction?.({ type: 'use_direction', payload: { source: 'hypothesis' } })}
       >
         Adopt hypothesis
       </button>
-      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'reject_hypothesis' })}>
+      <button type="button" onClick={() => onQuickAction?.({ type: 'reject_hypothesis' })}>
         Reject
       </button>
     </div>
   )
 }
 
-export function ExperimentPlanCard({ projectId, isFrozen = false }: ResearchCardProps) {
+export function ExperimentPlanCard({ projectId: _projectId, isFrozen = false, onQuickAction }: ResearchCardProps & QuickActionProps) {
   const frozen = isFrozen ? 'true' : 'false'
   return (
     <div data-testid={cardBaseTestId('Experiment Plan')} data-frozen={frozen} className="research-card">
       <h3>Experiment Plan</h3>
       <p className="text-sm text-muted-foreground">Planned experiment with controls and metrics.</p>
-      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'approve_plan' })}>
+      <button type="button" onClick={() => onQuickAction?.({ type: 'approve_plan' })}>
         Approve plan
       </button>
-      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'use_direction', target_id: 'plan-1' })}>
+      <button type="button" onClick={() => onQuickAction?.({ type: 'use_direction', target_id: 'plan-1' })}>
         Adopt plan direction
       </button>
     </div>
@@ -112,12 +104,13 @@ export function ExperimentPlanCard({ projectId, isFrozen = false }: ResearchCard
 }
 
 export function RunStatusCard({
-  projectId,
+  projectId: _projectId,
   isFrozen = false,
   activityId = 'run-1',
   experiment,
-  frozenSnapshot
-}: ResearchCardProps & LiveExperimentProps) {
+  frozenSnapshot,
+  onQuickAction
+}: ResearchCardProps & LiveExperimentProps & QuickActionProps) {
   const frozen = isFrozen ? 'true' : 'false'
   // Live card: reads $researchProject (via ResearchCards -> project.experiments)
   // and stays in sync with the publisher delta stream that feeds the store.
@@ -130,12 +123,12 @@ export function RunStatusCard({
     <div data-testid={`research-card-${activityId}`} data-frozen={frozen} className="research-card">
       <h3>Run Status</h3>
       <p className="text-sm">{displayText}</p>
-      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'approve_run', target_id: activityId })}>
+      <button type="button" onClick={() => onQuickAction?.({ type: 'approve_run', target_id: activityId })}>
         Approve run
       </button>
       <button
         type="button"
-        onClick={() => submitCardIntent(projectId, { type: 'use_direction', target_id: activityId })}
+        onClick={() => onQuickAction?.({ type: 'use_direction', target_id: activityId })}
       >
         Follow this run
       </button>
@@ -143,18 +136,18 @@ export function RunStatusCard({
   )
 }
 
-export function ResultReviewCard({ projectId, isFrozen = false }: ResearchCardProps) {
+export function ResultReviewCard({ projectId: _projectId, isFrozen = false, onQuickAction }: ResearchCardProps & QuickActionProps) {
   const frozen = isFrozen ? 'true' : 'false'
   return (
     <div data-testid={cardBaseTestId('Result Review')} data-frozen={frozen} className="research-card">
       <h3>Result Review</h3>
       <p className="text-sm text-muted-foreground">Evidence review with confounders and uncertainty.</p>
-      <button type="button" onClick={() => submitCardIntent(projectId, { type: 'validate_evidence' })}>
+      <button type="button" onClick={() => onQuickAction?.({ type: 'validate_evidence' })}>
         Validate
       </button>
       <button
         type="button"
-        onClick={() => submitCardIntent(projectId, { type: 'use_direction', payload: { source: 'review' } })}
+        onClick={() => onQuickAction?.({ type: 'use_direction', payload: { source: 'review' } })}
       >
         Apply insight
       </button>
@@ -189,22 +182,24 @@ export function ResearchCards({
   projectId,
   project,
   frozenIds,
-  frozenSnapshots
+  frozenSnapshots,
+  onQuickAction
 }: {
   projectId: string
   project?: ResearchProjectView | null
   frozenIds?: Set<string>
   frozenSnapshots?: Record<string, string>
+  onQuickAction?: (intent: ResearchQuickAction) => void
 }) {
   const isFrozen = (id: string) => frozenIds?.has(id) ?? false
   const runExperiment = project?.experiments.find(e => e.id === 'run-1') ?? null
 
   return (
     <div data-testid="research-cards" className="grid gap-3">
-      <ProjectBriefCard projectId={projectId} isFrozen={isFrozen('project-brief')} />
-      <LiteratureSearchCard projectId={projectId} isFrozen={isFrozen('literature-search')} />
-      <HypothesisProposalCard projectId={projectId} isFrozen={isFrozen('hypothesis-proposal')} />
-      <ExperimentPlanCard projectId={projectId} isFrozen={isFrozen('experiment-plan')} />
+      <ProjectBriefCard projectId={projectId} isFrozen={isFrozen('project-brief')} onQuickAction={onQuickAction} />
+      <LiteratureSearchCard projectId={projectId} isFrozen={isFrozen('literature-search')} onQuickAction={onQuickAction} />
+      <HypothesisProposalCard projectId={projectId} isFrozen={isFrozen('hypothesis-proposal')} onQuickAction={onQuickAction} />
+      <ExperimentPlanCard projectId={projectId} isFrozen={isFrozen('experiment-plan')} onQuickAction={onQuickAction} />
       {/* RunStatus is the activity-driven live card used in freeze tests */}
       <RunStatusCard
         projectId={projectId}
@@ -212,6 +207,7 @@ export function ResearchCards({
         activityId="run-1"
         experiment={runExperiment}
         frozenSnapshot={frozenSnapshots?.['run-1'] ?? null}
+        onQuickAction={onQuickAction}
       />
       {/* Hidden snapshot marker preserved for test harness assertions on frozen immutability */}
       {frozenSnapshots?.['run-1'] ? (
@@ -219,7 +215,7 @@ export function ResearchCards({
           {frozenSnapshots['run-1']}
         </span>
       ) : null}
-      <ResultReviewCard projectId={projectId} isFrozen={isFrozen('result-review')} />
+      <ResultReviewCard projectId={projectId} isFrozen={isFrozen('result-review')} onQuickAction={onQuickAction} />
     </div>
   )
 }

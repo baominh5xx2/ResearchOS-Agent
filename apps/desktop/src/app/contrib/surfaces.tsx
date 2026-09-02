@@ -17,6 +17,7 @@ import { $activeConnectionId } from '@/store/connections'
 import { $gateway } from '@/store/gateway'
 import { $activeGatewayProfile } from '@/store/profile'
 import { $freshDraftReady, $gatewayState } from '@/store/session'
+import type { HermesGateway } from '@/hermes'
 
 import { ChatView } from '../chat'
 import { ChatSidebar } from '../chat/sidebar'
@@ -40,14 +41,7 @@ const SkillsView = lazy(async () => ({ default: (await import('../skills')).Skil
 // Research workspace — lazy full-page route mounted at /research/:projectId (Plan07 Task 3).
 // Uses CopilotKit with the loopback research-copilot-runtime; activity cards are
 // fixed A2UI catalog, chat remains primary, Inspector read-only.
-const ResearchWorkspaceRoute = lazy(async () => {
-  const mod = await import('../research/research-workspace')
-  function Wrapper() {
-    const { projectId } = useParams()
-    return <mod.ResearchWorkspace projectId={projectId ?? ''} />
-  }
-  return { default: Wrapper }
-})
+const ResearchWorkspace = lazy(async () => (await import('../research/research-workspace')))
 
 export function LegacySessionRedirect() {
   const { sessionId } = useParams()
@@ -181,7 +175,10 @@ export const ChatRoutesSurface = memo(function ChatRoutesSurface({
       <Route element={page(<SkillsView setStatusbarItemGroup={setStatusbarItemGroup} />)} path="skills" />
       <Route element={page(<MessagingView setStatusbarItemGroup={setStatusbarItemGroup} />)} path="messaging" />
       <Route element={page(<ArtifactsView setStatusbarItemGroup={setStatusbarItemGroup} />)} path="artifacts" />
-      <Route element={page(<ResearchWorkspaceRoute />)} path="research/:projectId" />
+      <Route
+        element={page(<ResearchWorkspaceRoute chat={chatView} gateway={gateway} />)}
+        path="research/:projectId"
+      />
       <Route element={null} path="agents" />
       <Route element={null} path="command-center" />
       <Route element={null} path="cron" />
@@ -209,3 +206,10 @@ export const ChatRoutesSurface = memo(function ChatRoutesSurface({
     </Routes>
   )
 })
+
+function ResearchWorkspaceRoute({ chat, gateway }: { chat: ReactNode; gateway: HermesGateway | null }) {
+  const { projectId } = useParams()
+  // The workspace is deliberately projected around the already-mounted Hermes
+  // ChatView; Research adds a read-only inspector, it does not create a chat.
+  return <ResearchWorkspace chat={chat} gateway={gateway} projectId={projectId ?? ''} />
+}

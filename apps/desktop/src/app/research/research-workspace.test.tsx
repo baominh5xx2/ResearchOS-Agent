@@ -120,9 +120,9 @@ describe('ResearchWorkspace', () => {
     expect(wsSource).not.toMatch(/dangerouslySetInnerHTML/)
   })
 
-  it('submits a real card click through the active gateway and session', async () => {
+  it('sends a real card click as a primary Hermes chat turn', async () => {
     const gateway = {
-      request: vi.fn().mockResolvedValue({ intent_id: 'intent-1', status: 'received', project_id: 'p-1' })
+      request: vi.fn().mockResolvedValue({})
     }
     activeGatewayMock.mockReturnValue(gateway)
     $activeSessionId.set('session-4')
@@ -131,10 +131,9 @@ describe('ResearchWorkspace', () => {
     const btn = screen.getByRole('button', { name: 'Use this direction' })
     await userEvent.click(btn)
     await waitFor(() => {
-      expect(gateway.request).toHaveBeenCalledWith('research.intent.submit', {
+      expect(gateway.request).toHaveBeenCalledWith('prompt.submit', {
         session_id: 'session-4',
-        project_id: 'p-1',
-        intent: { type: 'use_direction', payload: { source: 'project-brief' } }
+        text: '[Research quick action for project p-1] {"type":"use_direction","payload":{"source":"project-brief"}}'
       })
     })
   })
@@ -220,7 +219,7 @@ describe('ResearchWorkspace', () => {
     const wsPath = path.resolve(__dirname, './research-workspace.tsx')
     const source = fs.readFileSync(wsPath, 'utf-8')
     expect(source).toMatch(/\$researchProject/)
-    // Inspector is read-only: cards use submitResearchIntent, not inspector
+    // Inspector is read-only: cards delegate through the primary chat boundary.
     expect(source).toMatch(/ResearchInspector/)
   })
 
@@ -240,8 +239,8 @@ describe('ResearchWorkspace', () => {
     const source = fs.readFileSync(cardsPath, 'utf-8')
     // Quick action handlers should not call $researchProject.set or applyResearchEvent
     // Count occurrences - they may be imported for reading but not mutation in handlers
-    // Ensure submitResearchIntent is the mutation path
-    expect(source).toMatch(/submitResearchIntent/)
+    // The handler receives a conversational callback rather than a DB writer.
+    expect(source).toMatch(/onQuickAction/)
     // Ensure no direct store mutation in quick action context (simple heuristic)
     // If cards import $researchProject, it should be for read, not for quick action mutation
     // We'll assert that cards.tsx does not contain $researchProject.set
