@@ -19,9 +19,9 @@ import { CopilotKit } from '@copilotkit/react-core'
 import { ResearchInspector } from './research-inspector'
 import { ResearchCards } from './cards'
 import { loadResearchProject } from '@/api/research'
-import type { ResearchProjectView } from '@/api/research'
+import type { ResearchEvent, ResearchProjectView } from '@/api/research'
 import { $gateway } from '@/store/gateway'
-import { $researchProject, setResearchProjectView } from '@/store/research'
+import { $researchProject, applyResearchEvent, setResearchProjectView } from '@/store/research'
 import { $activeSessionId } from '@/store/session'
 import type { HermesGateway } from '@/hermes'
 import type { ResearchQuickAction } from './cards'
@@ -121,6 +121,20 @@ export function ResearchWorkspace({ projectId, chat, gateway: gatewayProp }: Res
     },
     [projectId]
   )
+
+  useEffect(() => {
+    if (!gateway) return
+
+    return gateway.onEvent(event => {
+      const raw = event as unknown as { params?: ResearchEvent }
+      const researchEvent = raw.params
+      if (!researchEvent || researchEvent.project_id !== projectId) return
+      applyResearchEvent(researchEvent)
+      if (researchEvent.type === 'ACTIVITY_COMPLETE' && researchEvent.activity_id) {
+        emitActivityComplete(researchEvent.activity_id)
+      }
+    })
+  }, [emitActivityComplete, gateway, projectId])
 
   // Expose test helpers globally for unit + e2e (loopback-only, not user-visible service)
   useEffect(() => {
