@@ -12,6 +12,7 @@ import {
   Archive,
   BarChart3,
   Bell,
+  Brain,
   Download,
   Globe,
   Info,
@@ -50,12 +51,14 @@ import { KEYS_VIEWS, KeysSettings, type KeysView } from './keys-settings'
 import { NotificationsSettings } from './notifications-settings'
 import { PluginsSettings } from './plugins-settings'
 import { PROVIDER_VIEWS, ProvidersSettings, type ProviderView } from './providers-settings'
+import { ResearchProviderSettings } from './research-providers'
 import { SessionsSettings } from './sessions-settings'
 import type { SettingsPageProps, SettingsView as SettingsViewId } from './types'
 
 const SETTINGS_VIEWS: readonly SettingsViewId[] = [
   ...SECTIONS.map(s => `config:${s.id}` as SettingsViewId),
   'providers',
+  'research',
   'gateway',
   // Legacy alias: the Connections page merged into Gateways. Kept in the enum
   // so saved `?tab=connections` deep links still resolve (redirected below).
@@ -226,6 +229,13 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged }: Set
         onSelect: () => setActiveView('providers')
       },
       {
+        active: activeView === 'research',
+        icon: Brain,
+        id: 'research',
+        label: (t.settings.nav as unknown as Record<string, string>).research ?? 'Research',
+        onSelect: () => setActiveView('research')
+      },
+      {
         active: activeView === 'gateway',
         icon: Globe,
         id: 'gateway',
@@ -370,6 +380,33 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged }: Set
     </>
   )
 
+  // Research providers readiness — static skippable states for the Settings panel.
+  // In production this would be fetched via gateway RPC; for now it demonstrates
+  // the mount via ResearchProviderSettings with readiness/onRepair/onSkip wired
+  // and each provider skippable (local remains available).
+  const researchReadiness = useMemo(
+    () => [
+      { provider: 'local', state: 'ready' as const, blocking: false, detail: 'ready', repair_instruction: 'Local execution uses the detected Python environment.' },
+      { provider: 'modal', state: 'not_installed' as const, blocking: false, detail: 'not installed, skippable', repair_instruction: 'Install Modal via `pip install modal` and authenticate with `modal token new`; verify with `modal token current`. Skippable — local execution remains available.' },
+      { provider: 'colab', state: 'not_installed' as const, blocking: false, detail: 'not installed, skippable', repair_instruction: 'Install Colab CLI via `pipx install colab-cli` or `pip install google-colab-cli`; authenticate via `colab auth login` (uses OS credential store). Skippable — local execution remains available.' },
+      { provider: 'wandb', state: 'ready' as const, blocking: false, detail: 'ready', repair_instruction: 'Install W&B via `pip install wandb` and authenticate with `wandb login`; verify with `wandb verify`. Skippable — telemetry mirror is optional.' },
+      { provider: 'huggingface', state: 'ready' as const, blocking: false, detail: 'ready', repair_instruction: 'Install Hugging Face Hub via `pip install huggingface_hub` and authenticate with `huggingface-cli login`; verify with `huggingface-cli whoami`. Skippable — artifact mirror is optional.' },
+    ],
+    []
+  )
+  const handleResearchRepair = useCallback((provider: string) => {
+    triggerHaptic('open')
+    // Repair delegates to backend without exposing credentials; here we surface
+    // the repair instruction via a haptic and no-op — real wiring would call
+    // gateway RPC (e.g. requestGateway('research.provider_repair', {provider})).
+    void provider
+  }, [])
+  const handleResearchSkip = useCallback((provider: string) => {
+    triggerHaptic('success')
+    // Skip is skippable — local remains available; just acknowledges.
+    void provider
+  }, [])
+
   const activeSettingsContent =
     activeView === 'config:appearance' ? (
       <AppearanceSettings />
@@ -396,6 +433,10 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged }: Set
         onViewChange={setProviderView}
         view={providerView}
       />
+    ) : activeView === 'research' ? (
+      <div className="p-4">
+        <ResearchProviderSettings readiness={researchReadiness} onRepair={handleResearchRepair} onSkip={handleResearchSkip} />
+      </div>
     ) : activeView === 'keys' ? (
       <KeysSettings view={keysView} />
     ) : activeView === 'notifications' ? (

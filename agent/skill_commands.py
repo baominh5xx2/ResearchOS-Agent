@@ -905,3 +905,108 @@ def build_preloaded_skills_prompt(
         loaded_names.append(skill_name)
 
     return "\n\n".join(prompt_parts), loaded_names, missing
+
+
+# ---------------------------------------------------------------------------
+# ResearchOS stable protocol + per-turn activity selection (Plan02 Task4)
+#
+# The primary research session keeps one cached stable prefix:
+#   primary_session_protocol(session_id) -> "researchos-protocol"
+# Per-turn activity injects a *turn-scoped* skill without rebuilding that
+# prefix, preserving Anthropic prompt-cache stability. The selector honors
+# an explicit override and otherwise maps activity to its skill.
+# ---------------------------------------------------------------------------
+
+from typing import Literal as _ResearchLiteral
+
+_ResearchActivity = _ResearchLiteral["intake", "literature", "experiment", "review"]
+
+# Activity -> skill name mapping. Intake uses the stable protocol skill itself
+# so the four activities cover the four skills:
+#   intake -> researchos-protocol
+#   literature -> researchos-literature
+#   experiment -> researchos-experiments
+#   review -> researchos-review
+_RESEARCH_SKILL_BY_ACTIVITY: dict[str, str] = {
+    "intake": "researchos-protocol",
+    "literature": "researchos-literature",
+    "experiment": "researchos-experiments",
+    "review": "researchos-review",
+}
+
+# Stable protocol skill name — never changes per activity or override.
+_RESEARCH_PROTOCOL_SKILL = "researchos-protocol"
+
+
+def primary_session_protocol(session_id: str) -> str:
+    """Return the stable protocol skill for a primary research session.
+
+    The protocol is fixed for the lifetime of the session to preserve prompt
+    caching. It does not vary by activity; per-activity skills are injected
+    per turn via :func:`select_research_skill`.
+
+    Args:
+        session_id: Primary session identifier (ignored — protocol is fixed).
+
+    Returns:
+        Always ``"researchos-protocol"``.
+    """
+    # Fixed by design: one canonical protocol for all primary sessions.
+    # Turn-scoped activity skills are additive; they never replace this prefix.
+    return _RESEARCH_PROTOCOL_SKILL
+
+
+def select_research_skill(
+    activity: _ResearchActivity,
+    override: str | None = None,
+) -> str:
+    """Select the ResearchOS skill to inject for the current turn.
+
+    Honors an explicit override when it is a non-empty string (after stripping
+    whitespace). Otherwise maps *activity* to its corresponding skill:
+
+    - ``"intake"`` -> ``"researchos-protocol"``
+    - ``"literature"`` -> ``"researchos-literature"``
+    - ``"experiment"`` -> ``"researchos-experiments"``
+    - ``"review"`` -> ``"researchos-review"``
+
+    The return value is a turn-scoped instruction; it does not mutate the
+    cached stable system prompt. Callers should inject the returned skill
+    name for this turn only while keeping
+    ``primary_session_protocol(session_id)`` stable.
+
+    Args:
+        activity: Research activity for this turn.
+        override: Explicit skill name to use instead of the activity mapping.
+            When ``None`` or empty/whitespace-only, the activity mapping wins.
+            Leading/trailing whitespace is stripped.
+
+    Returns:
+        The skill name to load for this turn.
+    """
+    if override is not None:
+        # Guard against non-string overrides (defensive — caller is TypedDict
+        # but deserialized payloads could be any type).
+        if isinstance(override, str):
+            stripped = override.strip()
+            if stripped:
+                return stripped
+        elif isinstance(override, bytes):
+            try:
+                stripped = override.decode("utf-8", errors="strict").strip()
+            except Exception:
+                pass
+            else:
+                if stripped:
+                    return stripped
+        # Empty / whitespace override falls through to activity mapping.
+
+    # Map activity, falling back to protocol for unknown activities (defense
+    # in depth — TypedDict should prevent unknowns but runtime JSON may vary).
+    mapped = _RESEARCH_SKILL_BY_ACTIVITY.get(activity)  # type: ignore[arg-type]
+    if mapped is not None:
+        return mapped
+    # Unknown activity: keep the protocol stable rather than crashing the turn;
+    # alternatively could raise ValueError, but staying on protocol preserves
+    # the cached prefix and matches "stable protocol requires ..." invariant.
+    return _RESEARCH_PROTOCOL_SKILL

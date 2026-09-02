@@ -17995,6 +17995,7 @@ from . import (  # noqa: E402
     methods_images as _methods_images,
     methods_profiles as _methods_profiles,
     methods_prompt as _methods_prompt,
+    methods_research as _methods_research,
     methods_session as _methods_session,
     methods_tools as _methods_tools,
 )
@@ -18009,6 +18010,7 @@ for _m in (
     _methods_profiles,
     _methods_images,
     _methods_bot_relay,
+    _methods_research,
 ):
     _m.register(sys.modules[__name__])
 del _m

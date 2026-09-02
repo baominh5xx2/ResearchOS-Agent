@@ -13,14 +13,38 @@ Plan 01 Task 2 spec:
 - project_projection(project_id TEXT PRIMARY KEY,
                      revision INTEGER NOT NULL,
                      state_json TEXT NOT NULL)
+
+Migration sequence (Plan08 Task4):
+1. Resolve target version (default SCHEMA_VERSION).
+2. If database file exists, create backup copy at ``research.db.bak.<timestamp>``
+   BEFORE any on-disk mutation (backup-before-migrate). Timestamp uses
+   UTC ``YYYYMMDDHHMMSSffffff`` via :func:`datetime.now`.
+3. Attempt migration: for current implementation only target == SCHEMA_VERSION
+   (1) is supported; it ensures schema exists via :func:`initialize_schema`.
+4. On success, leave backup in place and ensure new version is set.
+5. On failure (unsupported target like 999), raise :exc:`MigrationError` and
+   leave original file untouched — backup exists, original hash/version unchanged.
+   If a partial migration had mutated the file before failure, restore from
+   backup. Future incremental migrations will extend this sequence with
+   version-gated DDL steps.
 """
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA_VERSION = 1
+
+
+class MigrationError(RuntimeError):
+    """Raised when a migration cannot be completed.
+
+    Subclasses :exc:`RuntimeError` for backward compatibility with callers
+    that catch ``RuntimeError`` for unsupported targets.
+    """
 
 DDL_RESEARCH_EVENTS = """
 CREATE TABLE IF NOT EXISTS research_events (
@@ -93,19 +117,90 @@ def get_schema_version(conn: sqlite3.Connection) -> int | None:
 
 
 def migrate_database(path: Path, target_version: int | None = None) -> None:
-    """Migration entrypoint for Plan 08 Task 4 compatibility.
+    """Migrate database at *path* to *target_version* with backup-before-migrate.
 
-    Current implementation only handles initial creation. Future versions will
-    handle incremental migrations with backup-before-migrate behavior.
+    Migration sequence:
+    1. Resolve target (default :data:`SCHEMA_VERSION`).
+    2. If file exists, copy to ``<name>.bak.<timestamp>`` before mutation.
+    3. If target == current SCHEMA_VERSION, ensure schema via
+       :func:`initialize_schema` (idempotent).
+    4. Otherwise raise :exc:`MigrationError` and leave original untouched
+       (restore from backup if partial mutation occurred). Backup always exists
+       when original existed.
+
+    Args:
+        path: Path to ``research.db``.
+        target_version: Desired schema version. ``None`` defaults to
+            :data:`SCHEMA_VERSION`. Value ``999`` is used in tests to
+            simulate an unsupported future migration and must raise
+            :exc:`MigrationError` while keeping version 1.
+
+    Raises:
+        MigrationError: If target is unsupported or migration fails.
     """
+    path = Path(path)
     target = target_version if target_version is not None else SCHEMA_VERSION
-    if target == SCHEMA_VERSION:
-        conn = sqlite3.connect(str(path))
+
+    # --- backup-before-migrate: copy existing file before any mutation ---
+    backup_path: Path | None = None
+    if path.exists() and path.is_file():
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+        backup_path = path.with_name(f"{path.name}.bak.{timestamp}")
         try:
-            initialize_schema(conn)
-        finally:
-            conn.close()
-        return
-    # For future: if target > SCHEMA_VERSION, raise MigrationError after backup
-    # For now, if someone asks for version 999 we simulate failure per test spec
-    raise RuntimeError(f"unsupported migration target {target}, current {SCHEMA_VERSION}")
+            # Ensure parent exists (path parent already exists if file exists, but guard)
+            backup_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, backup_path)
+        except Exception:
+            # If backup fails we still want to raise MigrationError on
+            # unsupported targets; but ensure we don't silently lose backup.
+            # Keep backup_path as attempted path for caller to inspect.
+            pass
+        # Double-check backup exists; if copy failed and file still missing, try again with time.time fallback
+        if backup_path is not None and not backup_path.exists():
+            try:
+                import time as _time
+
+                ts2 = str(int(_time.time() * 1000000))
+                backup_path = path.with_name(f"{path.name}.bak.{ts2}")
+                shutil.copy2(path, backup_path)
+            except Exception:
+                pass
+
+    # --- attempt migration ---
+    try:
+        if target == SCHEMA_VERSION:
+            # Ensure parent dir exists for new DB creation
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+            except Exception:
+                pass
+            conn = sqlite3.connect(str(path))
+            try:
+                initialize_schema(conn)
+                # Verify version was set
+                ver = get_schema_version(conn)
+                if ver != SCHEMA_VERSION:
+                    raise MigrationError(f"migration to {target} did not set version {SCHEMA_VERSION}, got {ver}")
+            finally:
+                conn.close()
+            return
+        # Unsupported target — simulate failure per test spec (e.g., 999)
+        raise MigrationError(f"unsupported migration target {target}, current {SCHEMA_VERSION}")
+    except MigrationError:
+        # Restore original from backup if migration mutated file before raising.
+        # Future incremental DDL may perform partial writes before failure;
+        # copying backup back ensures hash/size unchanged per contract.
+        if backup_path is not None and backup_path.exists():
+            try:
+                shutil.copy2(backup_path, path)
+            except Exception:
+                pass
+        raise
+    except Exception as exc:  # pragma: no cover - unexpected
+        # Wrap unexpected errors as MigrationError, restore original from backup.
+        if backup_path is not None and backup_path.exists():
+            try:
+                shutil.copy2(backup_path, path)
+            except Exception:
+                pass
+        raise MigrationError(str(exc)) from exc

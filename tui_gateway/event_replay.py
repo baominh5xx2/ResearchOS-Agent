@@ -115,6 +115,24 @@ def reset_replay_state() -> None:
         _replay_next_seq.clear()
 
 
+# ── ResearchOS AG-UI Research activity replay (Plan07 Task 1) ──────────────
+# Research activity events (ACTIVITY_SNAPSHOT / ACTIVITY_DELTA /
+# ACTIVITY_COMPLETE) are stamped through :func:`_stamp_event` like any
+# gateway event, so they share the per-session monotonic seq and the
+# process epoch.  This alias preserves the research-facing name required
+# by the spec while reusing the existing replay semantics (same ring,
+# same epoch, same truncation detection).
+def replay_events(sid: str, last_seen: int) -> list[dict]:
+    """Research-facing alias for :func:`events_since`.
+
+    Retains Research activity sequence/epoch with existing replay semantics:
+    events are persisted in the same per-session ring and are replayable
+    from ``seq`` 0 via ``replay_events(session_id, 0)`` or incrementally
+    via ``events_since`` / ``session.events.since``.
+    """
+    return events_since(sid, last_seen)
+
+
 def replay_stats() -> dict:
     """Telemetry: buffer occupancy for the ops/debug surface."""
     with _replay_lock:

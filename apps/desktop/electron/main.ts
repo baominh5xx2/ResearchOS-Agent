@@ -439,6 +439,7 @@ import { readWindowsUserEnvVar } from './windows-user-env'
 import { isPackagedInstallPath as isPackagedInstallPathUnderRoots } from './workspace-cwd'
 import { readWslWindowsClipboardImage } from './wsl-clipboard-image'
 import { resolvePickerDefaultPath, setActiveGatewayProfile, setWslBridgeProfileState } from './wsl-path-bridge'
+import { startResearchCopilotRuntime } from './research-copilot-runtime'
 
 const USER_DATA_OVERRIDE = process.env.HERMES_DESKTOP_USER_DATA_DIR
 
@@ -446,6 +447,70 @@ if (USER_DATA_OVERRIDE) {
   const resolvedUserData = path.resolve(USER_DATA_OVERRIDE)
   fs.mkdirSync(resolvedUserData, { recursive: true })
   app.setPath('userData', resolvedUserData)
+}
+
+// Research CopilotRuntime loopback proxy — bound to 127.0.0.1 ephemeral port,
+// proxies only authenticated Hermes AG-UI endpoint, created/stopped with backend lifecycle.
+let researchCopilotRuntime: { url: string; close: () => Promise<void> } | null = null
+let researchCopilotRuntimeUrl: string | null = null
+
+async function ensureResearchCopilotRuntime(): Promise<string | null> {
+  if (researchCopilotRuntimeUrl) return researchCopilotRuntimeUrl
+  // hermesAguiUrl is the authenticated backend AG-UI endpoint; token is the
+  // hermes serve session token. The backend is owned by the Desktop main process
+  // (see backend-ownership / dashboard-token flow); the token is derived from the
+  // same ownership/session mechanism that secures hermes:api and gateway WS.
+  // For local dev the backend URL defaults to the hermes serve port range
+  // (read from HERMES_RESEARCH_PORT if the serve backend has announced it),
+  // otherwise the conventional 18789 default. The token is read from the
+  // ownership store's session token when available, with a dev-only fallback
+  // that is never persisted outside the loopback proxy.
+  let baseUrl = process.env.HERMES_AGUI_URL?.trim() ?? ''
+  let token = process.env.HERMES_AGUI_TOKEN?.trim() ?? ''
+  if (!baseUrl) {
+    const announcedPort = process.env.HERMES_RESEARCH_PORT?.trim() || process.env.HERMES_PORT?.trim() || ''
+    const port = announcedPort && /^\d+$/.test(announcedPort) ? announcedPort : '18789'
+    baseUrl = `http://127.0.0.1:${port}/api/research/ag-ui`
+  }
+  if (!token) {
+    try {
+      // Prefer the same session token the backend serves to the renderer
+      // (adoptServedDashboardToken parity) when a gateway connection exists;
+      // fall back to a loopback-only ephemeral dev token that is not persisted.
+      const maybeToken = (globalThis as unknown as { __hermesServedSessionToken?: string }).__hermesServedSessionToken
+      if (maybeToken && typeof maybeToken === 'string' && maybeToken.trim()) {
+        token = maybeToken.trim()
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!token) {
+    // Dev/E2E fallback: loopback-only ephemeral token, not a placeholder that would be valid cross-origin.
+    // In production this branch is not taken because the serve backend always provides a session token
+    // via the dashboard-token flow before ensureResearchCopilotRuntime is invoked post-createWindow.
+    token = `research-dev-${crypto.randomUUID()}`
+  }
+  try {
+    researchCopilotRuntime = await startResearchCopilotRuntime({ hermesAguiUrl: baseUrl, token })
+    researchCopilotRuntimeUrl = researchCopilotRuntime.url
+    return researchCopilotRuntimeUrl
+  } catch (err) {
+    console.warn(`[research] CopilotRuntime proxy failed to start: ${(err as Error).message}`)
+    return null
+  }
+}
+
+async function stopResearchCopilotRuntime(): Promise<void> {
+  if (!researchCopilotRuntime) return
+  const handle = researchCopilotRuntime
+  researchCopilotRuntime = null
+  researchCopilotRuntimeUrl = null
+  try {
+    await handle.close()
+  } catch {
+    // best effort
+  }
 }
 
 const DEV_SERVER = process.env.HERMES_DESKTOP_DEV_SERVER
@@ -17422,6 +17487,12 @@ app.whenReady().then(() => {
   // captured by the original transaction before removing the journal entry.
   void resumeManagedSshRecoveries()
   createWindow()
+  // Research CopilotRuntime loopback proxy — alongside backend lifecycle, not user-visible.
+  void ensureResearchCopilotRuntime()
+  ipcMain.handle('hermes:get-research-copilot-url', async () => {
+    const url = await ensureResearchCopilotRuntime()
+    return url ?? null
+  })
 
   // Win/Linux cold start: the launching hermes:// URL is in our own argv.
   const _coldStartLink = _extractDeepLink(process.argv)
@@ -17511,6 +17582,8 @@ function heldQuitForActiveWork(event: Electron.Event): boolean {
 }
 
 app.on('before-quit', event => {
+  // Research CopilotRuntime is loopback-only and tied to backend lifecycle — stop alongside other backends.
+  void stopResearchCopilotRuntime()
   // Runs ahead of every teardown below, so "Keep Running" leaves the app
   // exactly as it was.
   if (heldQuitForActiveWork(event)) {
