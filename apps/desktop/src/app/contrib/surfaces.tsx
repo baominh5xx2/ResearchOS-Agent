@@ -41,7 +41,7 @@ const SkillsView = lazy(async () => ({ default: (await import('../skills')).Skil
 // Research workspace — lazy full-page route mounted at /research/:projectId (Plan07 Task 3).
 // Uses CopilotKit with the loopback research-copilot-runtime; activity cards are
 // fixed A2UI catalog, chat remains primary, Inspector read-only.
-const ResearchWorkspace = lazy(async () => (await import('../research/research-workspace')))
+const ResearchWorkspace = lazy(async () => await import('../research/research-workspace'))
 
 export function LegacySessionRedirect() {
   const { sessionId } = useParams()
@@ -175,10 +175,7 @@ export const ChatRoutesSurface = memo(function ChatRoutesSurface({
       <Route element={page(<SkillsView setStatusbarItemGroup={setStatusbarItemGroup} />)} path="skills" />
       <Route element={page(<MessagingView setStatusbarItemGroup={setStatusbarItemGroup} />)} path="messaging" />
       <Route element={page(<ArtifactsView setStatusbarItemGroup={setStatusbarItemGroup} />)} path="artifacts" />
-      <Route
-        element={page(<ResearchWorkspaceRoute chat={chatView} gateway={gateway} />)}
-        path="research/:projectId"
-      />
+      <Route element={page(<ResearchWorkspaceRoute chat={chatView} gateway={gateway} />)} path="research/:projectId" />
       <Route element={null} path="agents" />
       <Route element={null} path="command-center" />
       <Route element={null} path="cron" />
