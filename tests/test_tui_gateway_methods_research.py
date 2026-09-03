@@ -11,6 +11,9 @@ Covers:
 from __future__ import annotations
 
 import pytest
+import json
+import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -542,3 +545,54 @@ def test_session_existence_enforced(repo: ResearchRepository, tmp_path: Path) ->
     resp2 = _call("research.project.get", _db_params(db_path, {"project_id": "p-1"}))
     assert "error" in resp2
     assert resp2["error"]["code"] == 4006
+
+
+def test_research_experiment_schedule_runs_confirmed_local_training(repo: ResearchRepository, tmp_path: Path) -> None:
+    """The RPC must launch a confirmed primary-session plan through LocalRunner."""
+    db_path = str(repo.path)
+    _ensure_sessions("primary")
+    proposed = _call(
+        "research.intent.submit",
+        _db_params(db_path, {"project_id": "p-1", "hypothesis_text": "fit y=2x", "session_id": "primary"}),
+    )
+    decision_id = proposed["result"]["decision_id"]
+    confirmed = _call(
+        "research.decision.confirm",
+        _db_params(db_path, {"decision_id": decision_id, "reply": "ok", "session_id": "primary"}),
+    )
+    assert confirmed["result"]["status"] == "confirmed"
+
+    worktree = tmp_path / "hypothesis-worktree"
+    worktree.mkdir()
+    script = (
+        "import json, os, pathlib; d=pathlib.Path(os.environ['RESEARCHOS_RUN_DIR']); "
+        "(d/'weights.json').write_text(json.dumps({'weight': 2.0}), encoding='utf-8'); "
+        "(d/'result.json').write_text(json.dumps({'schema_version':1,'status':'completed','metrics':{'mse':0.0},'artifacts':[{'path':'weights.json'}],'checkpoint':None,'started_at':'2026-01-01T00:00:00+00:00','finished_at':'2026-01-01T00:00:01+00:00','runtime_seconds':1.0,'cost':None,'provenance':None}), encoding='utf-8'); "
+        "print('trained', flush=True)"
+    )
+    response = _call(
+        "research.experiment.schedule",
+        _db_params(
+            db_path,
+            {
+                "project_id": "p-1",
+                "decision_id": decision_id,
+                "session_id": "primary",
+                "experiment_id": "exp-toy",
+                "hypothesis_id": "hyp-toy",
+                "worktree": str(worktree),
+                "argv": [sys.executable, "-c", script],
+                "config": {"epochs": 1},
+                "dataset_id": "toy",
+                "seed": 0,
+            },
+        ),
+    )
+    assert response["result"]["status"] == "started"
+    run_dir = Path(response["result"]["run_dir"])
+    for _ in range(100):
+        if (run_dir / "result.json").exists():
+            break
+        time.sleep(0.05)
+    assert json.loads((run_dir / "weights.json").read_text(encoding="utf-8")) == {"weight": 2.0}
+    assert json.loads((run_dir / "result.json").read_text(encoding="utf-8"))["status"] == "completed"

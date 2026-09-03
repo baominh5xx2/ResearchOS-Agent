@@ -18,6 +18,9 @@ method_ctx.py and server.py's split handler modules.
 
 import os
 import subprocess
+import hashlib
+import json
+import uuid
 from pathlib import Path
 
 from .method_ctx import HandlerRegistry
@@ -340,6 +343,89 @@ def _(rid, params: dict) -> dict:
         msg = str(e).lower()
         if "side chats cannot commit" in msg:
             return _err(rid, 4030, str(e))
+        return _err(rid, 4004, str(e))
+    except Exception as e:
+        return _err(rid, 5000, str(e))
+
+
+@method("research.experiment.schedule")
+@_profile_scoped
+def _(rid, params: dict) -> dict:
+    """Launch one confirmed experiment through the existing local scheduler.
+
+    The gateway owns authorization and process creation; callers only supply a
+    frozen command plan.  No UI code gets to start a process directly.
+    """
+    if not isinstance(params, dict):
+        return _err(rid, -32602, "invalid params: expected object")
+    sid = _require_session_id(params)
+    if sid is None or not _session_exists(sid):
+        return _err(rid, 4006, "session not found")
+    required = ("project_id", "decision_id", "experiment_id", "hypothesis_id", "worktree", "dataset_id")
+    values = {name: params.get(name) for name in required}
+    if any(not isinstance(value, str) or not value.strip() for value in values.values()):
+        return _err(rid, 4004, "required schedule fields must be non-empty strings")
+    argv = params.get("argv")
+    config = params.get("config", {})
+    seed = params.get("seed", 0)
+    if not isinstance(argv, list) or not argv or any(not isinstance(item, str) or not item.strip() for item in argv):
+        return _err(rid, 4004, "argv must be a non-empty list of strings")
+    if not isinstance(config, dict) or not isinstance(seed, int) or isinstance(seed, bool):
+        return _err(rid, 4004, "config must be object and seed must be int")
+    project_id = values["project_id"].strip()
+    decision_id = values["decision_id"].strip()
+    try:
+        repo = _resolve_repo(params)
+        sessions = _sessions_for_project(repo, project_id)
+        if sid != sessions.primary_session_id:
+            return _err(rid, 4030, "side chats cannot commit")
+        confirmed = any(
+            event.event_type == "decision.confirmed" and event.payload.get("decision_id") == decision_id
+            for event in repo.events(project_id)
+        )
+        if not confirmed:
+            return _err(rid, 4004, "decision must be confirmed before scheduling")
+        worktree = Path(values["worktree"].strip()).resolve()
+        if not worktree.is_dir():
+            return _err(rid, 4004, "worktree must be an existing directory")
+        from researchos.experiments.identity import RunInputs
+        from researchos.experiments.scheduler import ExperimentPlan, ExperimentScheduler
+        from researchos.runners.base import RunRequest
+        from researchos.runners.local import LocalRunner
+
+        config_hash = hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        run_id = f"run-{uuid.uuid4().hex}"
+        run_dir = worktree / ".researchos" / "runs" / run_id
+        inputs = RunInputs(
+            commit=str(params.get("commit") or "uncommitted"),
+            manifest_hash=str(params.get("manifest_hash") or "unknown"),
+            config=config,
+            dataset_id=values["dataset_id"].strip(),
+            seed=seed,
+            runner="local",
+            environment_hash=config_hash,
+        )
+        request = RunRequest(
+            run_id=run_id,
+            project_id=project_id,
+            session_id=sid,
+            worktree=worktree,
+            run_dir=run_dir,
+            argv=argv,
+            inputs=inputs,
+            environment={"RESEARCHOS_RUN_DIR": str(run_dir)},
+        )
+        plan = ExperimentPlan(
+            experiment_id=values["experiment_id"].strip(),
+            hypothesis_id=values["hypothesis_id"].strip(),
+            priority=int(params.get("priority", 0)),
+            runner="local",
+            request=request,
+            inputs=inputs,
+        )
+        outcome = ExperimentScheduler(repo, {"local": LocalRunner()}).enqueue(plan)
+        return _ok(rid, {"status": outcome.status, "experiment_id": plan.experiment_id, "run_id": run_id, "run_dir": str(run_dir)})
+    except ValueError as e:
         return _err(rid, 4004, str(e))
     except Exception as e:
         return _err(rid, 5000, str(e))
